@@ -1,0 +1,578 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8" />
+  <title>かんたん回帰分析ツール（予測対応・白背景｜CDN不要版）</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <!-- 重要: 外部CDNを使わずに動くよう全面書き換え（PapaParse/jStat/numeric.js/Chart.jsを排除） -->
+  <style>
+    :root {
+      --bg: #ffffff;
+      --panel: #f9f9f9;
+      --muted: #555;
+      --text: #222;
+      --accent: #2a6df4;
+      --ok: #22863a;
+      --warn: #d97a00;
+      --danger: #c92a2a;
+    }
+    * { box-sizing: border-box; }
+    body { margin:0; font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial; background:var(--bg); color:var(--text); }
+    header { padding:20px 24px; border-bottom:1px solid #ddd; display:flex; gap:12px; align-items:center; background:#fdfdfd; position:sticky; top:0; z-index:1; }
+    header h1 { font-size:18px; margin:0; font-weight:700; }
+    .container { max-width:1100px; margin:24px auto; padding:0 16px 48px; display:grid; gap:16px; }
+    .card { background:var(--panel); border:1px solid #ddd; border-radius:12px; padding:16px; box-shadow: 0 1px 0 rgba(0,0,0,.02); }
+    .row { display:flex; flex-wrap:wrap; gap:12px; align-items:center; }
+    label { font-size:14px; color:var(--muted); }
+    select, button, input[type="file"], input[type="number"], input[type="text"] {
+      background:#fff; color:var(--text); border:1px solid #ccc; border-radius:8px; padding:10px 12px; font-size:14px;
+    }
+    input[type="number"] { width:160px; }
+    button { cursor:pointer; }
+    button.primary { background:var(--accent); border-color:var(--accent); color:white; }
+    button.primary:hover { opacity:0.92; }
+    .pill { display:inline-block; padding:6px 10px; border:1px solid #ccc; border-radius:999px; font-size:12px; color:var(--muted); }
+    table { width:100%; border-collapse:collapse; }
+    th, td { padding:10px; border-bottom:1px solid #ddd; text-align:right; font-variant-numeric: tabular-nums; }
+    th:first-child, td:first-child { text-align:left; }
+    .muted { color:var(--muted); }
+    .grid { display:grid; grid-template-columns: 1fr; gap:16px; }
+    @media (min-width: 980px) { .grid { grid-template-columns: 1.2fr 0.8fr; } }
+    .footer-note { font-size:12px; color:var(--muted); }
+    .chips { display:flex; gap:8px; flex-wrap:wrap; }
+    .warn { color: var(--warn); }
+    .danger { color: var(--danger); }
+    canvas { background:#fff; border:1px solid #ddd; border-radius:8px; }
+    .badge { font-size:12px; border:1px solid #ccc; padding:4px 8px; border-radius:999px; }
+    .kv { display:grid; grid-template-columns: 200px 1fr; gap:8px 12px; align-items:center; }
+    .help { font-size:12px; color:var(--muted); margin-top:6px; }
+    .spacer { height:8px; }
+    details summary { cursor:pointer; }
+    .test-pass { color: var(--ok); font-weight:600; }
+    .test-fail { color: var(--danger); font-weight:600; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>かんたん回帰分析ツール</h1>
+    <span class="pill">単回帰・重回帰 / 係数 / p値 / 予測（CDN不要）</span>
+  </header>
+
+  <div class="container">
+    <div class="card">
+      <div class="row" style="justify-content:space-between">
+        <div class="row">
+          <label for="csvFile">CSVを選択：</label>
+          <input id="csvFile" type="file" accept=".csv" />
+          <button id="demoBtn">デモデータ</button>
+        </div>
+        <div class="chips">
+          <span class="badge">日本語の列名OK</span>
+          <span class="badge">ローカル実行（サーバ不要）</span>
+          <span class="badge">外部ライブラリ0</span>
+        </div>
+      </div>
+      <div id="colSelectors" class="row" style="margin-top:12px; display:none">
+        <div class="row">
+          <label>目的変数 (Y)：</label>
+          <select id="ySelect"></select>
+        </div>
+        <div class="row">
+          <label>説明変数 (X) 複数可：</label>
+          <select id="xSelect" multiple size="6" style="min-width:260px"></select>
+        </div>
+        <div class="row">
+          <label><input type="checkbox" id="addIntercept" checked /> 切片を自動追加</label>
+        </div>
+        <div class="row">
+          <label>欠損値：</label>
+          <select id="naPolicy">
+            <option value="drop">行ごとに除外（推奨）</option>
+            <option value="zero">0で補完</option>
+          </select>
+        </div>
+        <button class="primary" id="runBtn">回帰を実行</button>
+      </div>
+      <div id="meta" class="muted" style="margin-top:8px"></div>
+      <p class="danger" id="errorLine" style="display:none;margin-top:8px"></p>
+    </div>
+
+    <div class="grid">
+      <div class="card">
+        <h3 style="margin-top:0">結果</h3>
+        <div id="summary"></div>
+        <div class="row" style="margin-top:10px; gap:8px">
+          <button id="downloadCSV" disabled>係数をCSVで保存</button>
+          <button id="downloadResiduals" disabled>残差をCSVで保存</button>
+        </div>
+        <p class="footer-note">統計量: OLS, 標準誤差, t値, p値, R², 調整R², AIC。</p>
+      </div>
+
+      <div class="card">
+        <h3 style="margin-top:0">可視化（単回帰のとき）</h3>
+        <canvas id="chart" height="280"></canvas>
+        <p class="footer-note">Xが1列のときに散布図と回帰直線を描画します（Chart.jsなし・自前描画）。</p>
+      </div>
+    </div>
+
+    <div class="card">
+      <h3 style="margin:0 0 8px 0">新しいデータで予測</h3>
+      <div class="help">回帰を実行したあと、説明変数の入力欄が自動で表示されます。値を入力して「予測する」。</div>
+      <div id="predictForm" class="kv" style="margin-top:12px"></div>
+      <div class="spacer"></div>
+      <div class="row">
+        <button id="predictBtn" class="primary" disabled>予測する</button>
+        <span id="predictStatus" class="muted"></span>
+      </div>
+      <div id="predictResult" style="margin-top:10px; font-size:16px; font-weight:600"></div>
+      <div id="predictDetail" class="help"></div>
+    </div>
+
+    <details class="card">
+      <summary>自己テスト（動作確認）</summary>
+      <div id="selfTestOut" class="help" style="margin-top:8px"></div>
+      <div class="row" style="margin-top:8px">
+        <button id="btnSelfTest" class="primary">自己テストを実行</button>
+      </div>
+      <p class="help">※ 期待するふるまいに齟齬があれば教えてください（係数・p値などの表示仕様）。</p>
+    </details>
+  </div>
+
+<script>
+(() => {
+  // ======= エラーハンドリングユーティリティ =======
+  const setError = (msg) => {
+    const el = document.getElementById('errorLine');
+    el.textContent = msg; el.style.display = msg ? 'block' : 'none';
+    if (msg) console.error(msg);
+  };
+
+  // ======= DOM =======
+  const byId = (id) => document.getElementById(id);
+  const fmt = (x, digits=6) => (Number.isFinite(x) ? Number(x).toFixed(digits) : "NaN");
+  const toCSV = (rows) => rows.map(r => r.map(v => (typeof v === "string" && v.match(/[",\n]/)) ? `"${String(v).replace(/"/g,'""')}"` : v).join(",")).join("\n");
+  const isFiniteNum = (v) => v !== null && v !== "" && isFinite(+v);
+
+  let headers = []; let data = []; // data: array of row objects (header -> value)
+  let lastModel = null; // { result, yCol, xCols, addIntercept, kept }
+
+  // ======= 軽量CSVパーサ（ダブルクォート対応） =======
+  function parseCSV(text) {
+    const rows = [];
+    let i = 0, field = '', row = [], inQuotes = false;
+    const pushField = () => { row.push(field); field = ''; };
+    const pushRow = () => { rows.push(row); row = []; };
+    while (i < text.length) {
+      const c = text[i++];
+      if (inQuotes) {
+        if (c === '"') {
+          if (text[i] === '"') { field += '"'; i++; } else { inQuotes = false; }
+        } else { field += c; }
+      } else {
+        if (c === '"') { inQuotes = true; }
+        else if (c === ',') { pushField(); }
+        else if (c === '\n') { pushField(); pushRow(); }
+        else if (c === '\r') { /* ignore */ }
+        else { field += c; }
+      }
+    }
+    // 最終セルの処理
+    if (field.length || row.length) { pushField(); pushRow(); }
+    if (rows.length === 0) return { headers: [], records: [] };
+    const head = rows[0];
+    const records = rows.slice(1).filter(r => r.length && r.some(v => String(v).trim() !== ''))
+      .map(r => Object.fromEntries(head.map((h, idx) => [h, r[idx] ?? ''])));
+    return { headers: head, records };
+  }
+
+  // ======= 行列ユーティリティ（numeric.js代替） =======
+  const transpose = (A) => A[0].map((_, j) => A.map(row => row[j]));
+  const matMul = (A, B) => {
+    const n = A.length, m = B[0].length, klen = B.length;
+    const C = Array.from({length:n}, () => Array(m).fill(0));
+    for (let i=0;i<n;i++) {
+      for (let k=0;k<klen;k++) {
+        const aik = A[i][k];
+        for (let j=0;j<m;j++) C[i][j] += aik * B[k][j];
+      }
+    }
+    return C;
+  };
+  const identity = (n) => Array.from({length:n}, (_,i) => Array.from({length:n}, (_,j) => i===j?1:0));
+  function invMatrix(Ain) { // ガウス・ジョルダン（部分ピボット）
+    const n = Ain.length; const A = Ain.map(r => r.slice()); const I = identity(n);
+    for (let col=0; col<n; col++) {
+      // ピボット選択
+      let pivot = col; let max = Math.abs(A[col][col]);
+      for (let r=col+1;r<n;r++) { const val = Math.abs(A[r][col]); if (val > max) { max = val; pivot = r; } }
+      if (max === 0 || !isFinite(max)) throw new Error('行列が特異です');
+      if (pivot !== col) { [A[col], A[pivot]] = [A[pivot], A[col]]; [I[col], I[pivot]] = [I[pivot], I[col]]; }
+      // 正規化
+      const div = A[col][col];
+      for (let j=0;j<n;j++) { A[col][j] /= div; I[col][j] /= div; }
+      // 他行を消去
+      for (let r=0;r<n;r++) if (r!==col) {
+        const factor = A[r][col];
+        for (let j=0;j<n;j++) { A[r][j] -= factor*A[col][j]; I[r][j] -= factor*I[col][j]; }
+      }
+    }
+    return I;
+  }
+
+  // ======= 解析ユーティリティ（jStat代替） =======
+  // 対数ガンマ（Lanczos近似）
+  function logGamma(z) {
+    const g = 7;
+    const C = [0.99999999999980993, 676.5203681218851, -1259.1392167224028, 771.32342877765313,
+               -176.61502916214059, 12.507343278686905, -0.13857109526572012,
+               9.9843695780195716e-6, 1.5056327351493116e-7];
+    if (z < 0.5) return Math.log(Math.PI) - Math.log(Math.sin(Math.PI*z)) - logGamma(1 - z);
+    z -= 1; let x = C[0];
+    for (let i=1;i<C.length;i++) x += C[i]/(z + i);
+    const t = z + g + 0.5;
+    return 0.5*Math.log(2*Math.PI) + (z+0.5)*Math.log(t) - t + Math.log(x);
+  }
+  const logBeta = (a,b) => logGamma(a) + logGamma(b) - logGamma(a+b);
+
+  // 不完全ベータの連分数（Lentz法）
+  function betacf(a, b, x) {
+    const MAXIT = 200, EPS = 3e-10, FPMIN = 1e-30;
+    let qab = a+b, qap = a+1, qam = a-1;
+    let c = 1, d = 1 - qab*x/qap; if (Math.abs(d) < FPMIN) d = FPMIN; d = 1/d; let h = d;
+    for (let m=1; m<=MAXIT; m++) {
+      const m2 = 2*m;
+      let aa = m*(b - m)*x / ((qam + m2)*(a + m2));
+      d = 1 + aa*d; if (Math.abs(d) < FPMIN) d = FPMIN; c = 1 + aa/c; if (Math.abs(c) < FPMIN) c = FPMIN; h *= d*c;
+      aa = -(a + m)*(qab + m)*x / ((a + m2)*(qap + m2));
+      d = 1 + aa*d; if (Math.abs(d) < FPMIN) d = FPMIN; c = 1 + aa/c; if (Math.abs(c) < FPMIN) c = FPMIN; h *= d*c;
+      if (Math.abs(d*c - 1) < EPS) break;
+    }
+    return h;
+  }
+  function regIncBeta(x, a, b) {
+    if (x <= 0) return 0; if (x >= 1) return 1;
+    const bt = Math.exp(a*Math.log(x) + b*Math.log(1-x) - logBeta(a,b));
+    const symm = x < (a+1)/(a+b+2);
+    if (symm) return bt * betacf(a,b,x) / a;
+    else return 1 - bt * betacf(b,a,1-x) / b;
+  }
+  // t分布のCDF（左右対称性利用）
+  function studentTCDF(t, df) {
+    if (!isFinite(t)) return t > 0 ? 1 : 0; if (df <= 0) return NaN;
+    if (t === 0) return 0.5;
+    const x = df / (df + t*t);
+    const ib = regIncBeta(x, df/2, 0.5);
+    return t > 0 ? 1 - 0.5*ib : 0.5*ib;
+  }
+  // 逆CDF（単純二分探索）
+  function studentTInv(p, df) {
+    if (p<=0) return -Infinity; if (p>=1) return Infinity;
+    let lo=-10, hi=10; // 初期範囲
+    while (studentTCDF(hi, df) < p) { hi *= 2; if (hi>1e6) break; }
+    while (studentTCDF(lo, df) > p) { lo *= 2; if (lo<-1e6) break; }
+    for (let i=0;i<80;i++) {
+      const mid = (lo+hi)/2; const c = studentTCDF(mid, df);
+      if (c < p) lo = mid; else hi = mid;
+    }
+    return (lo+hi)/2;
+  }
+
+  // ======= CSV読込（FileReader） =======
+  function loadCSVFile(file, cb) {
+    const fr = new FileReader();
+    fr.onload = () => {
+      try {
+        const { headers: h, records } = parseCSV(String(fr.result || ''));
+        cb({ headers: h, data: records });
+      } catch (e) { setError('CSVの読み込みに失敗しました: ' + (e?.message || e)); }
+    };
+    fr.onerror = () => setError('ファイル読み込みエラーが発生しました。');
+    fr.readAsText(file);
+  }
+
+  // デモデータ（身長→体重 + 年齢の重回帰）
+  const demoCSV = `height,weight,age\n160,55,17\n165,60,18\n170,66,17\n172,68,18\n175,71,17\n178,75,18\n180,78,18\n155,50,17\n168,64,17\n182,80,18`;
+
+  function initSelectors() {
+    const ySel = byId('ySelect');
+    const xSel = byId('xSelect');
+    ySel.innerHTML = ''; xSel.innerHTML = '';
+    headers.forEach(h => {
+      const o1 = document.createElement('option'); o1.value = h; o1.textContent = h; ySel.appendChild(o1);
+      const o2 = document.createElement('option'); o2.value = h; o2.textContent = h; xSel.appendChild(o2);
+    });
+    byId('colSelectors').style.display = 'flex';
+    byId('meta').textContent = `読み込み完了：${data.length} 行 / 列: ${headers.join(', ')}`;
+  }
+
+  byId('csvFile').addEventListener('change', (e) => {
+    setError('');
+    const f = e.target.files && e.target.files[0]; if (!f) return;
+    loadCSVFile(f, (res) => { headers = res.headers; data = res.data; initSelectors(); resetPredictUI(); });
+  });
+
+  byId('demoBtn').addEventListener('click', () => {
+    setError('');
+    const { headers: h, records } = parseCSV(demoCSV);
+    headers = h; data = records; initSelectors(); resetPredictUI();
+  });
+
+  // ======= 行フィルタ & 行列化 =======
+  function buildMatrices(yCol, xCols, addIntercept, naPolicy) {
+    const Y = []; const X = []; const keepIdx = [];
+    for (let i = 0; i < data.length; i++) {
+      const row = data[i];
+      const yv = row[yCol];
+      const xv = xCols.map(c => row[c]);
+      const ok = isFiniteNum(yv) && xv.every(isFiniteNum);
+      if (ok) {
+        const y = +yv; const x = xv.map(Number);
+        if (addIntercept) x.unshift(1);
+        Y.push([y]); X.push(x); keepIdx.push(i);
+      } else if (naPolicy === 'zero') {
+        const y = isFiniteNum(yv) ? +yv : 0;
+        const x = xCols.map(c => isFiniteNum(row[c]) ? +row[c] : 0);
+        if (addIntercept) x.unshift(1);
+        Y.push([y]); X.push(x); keepIdx.push(i);
+      }
+    }
+    return {Y, X, kept: keepIdx};
+  }
+
+  // ======= 回帰 =======
+  function regress(Y, X) {
+    const XT = transpose(X);
+    const XTX = matMul(XT, X);
+    let XTX_inv;
+    try { XTX_inv = invMatrix(XTX); }
+    catch (e) {
+      // 微小リッジで安定化
+      const n = XTX.length; const L2 = XTX.map((r,i) => r.map((v,j) => v + (i===j?1e-8:0)));
+      XTX_inv = invMatrix(L2);
+    }
+    const XTY = matMul(XT, Y);
+    const beta = matMul(XTX_inv, XTY); // (p x 1)
+
+    const yhat = matMul(X, beta);               // (n x 1)
+    const resid = Y.map((r,i) => [ r[0] - yhat[i][0] ]);
+
+    const n = Y.length; const p = X[0].length;
+    const SSE = resid.reduce((s, r) => s + r[0]*r[0], 0);
+    const ybar = Y.reduce((s, r) => s + r[0], 0) / n;
+    const SST = Y.reduce((s, r) => s + Math.pow(r[0]-ybar, 2), 0);
+    const R2 = 1 - (SSE / SST);
+    const adjR2 = 1 - ((SSE/(n - p)) / (SST/(n - 1)));
+    const sigma2 = SSE / (n - p);
+    const covB = XTX_inv.map(row => row.slice()); // clone
+    for (let i=0;i<covB.length;i++) for (let j=0;j<covB[0].length;j++) covB[i][j] *= sigma2;
+    const se = covB.map((row, i) => Math.sqrt(Math.max(row[i], 0)));
+    const tvals = beta.map((b,i) => b[0] / se[i]);
+    const df = n - p;
+    const pvals = tvals.map(t => 2*(1 - studentTCDF(Math.abs(t), df)));
+    const AIC = n * Math.log(SSE/n) + 2*p;
+
+    return { beta, se, tvals, pvals, R2, adjR2, AIC, yhat, resid, df, n, p, sigma2, covB };
+  }
+
+  function renderSummary(result, yCol, xCols, addIntercept) {
+    const { beta, se, tvals, pvals, R2, adjR2, AIC, df, n, p } = result;
+    const rows = [];
+    const names = (addIntercept ? ['(Intercept)'] : []).concat(xCols);
+    for (let i = 0; i < beta.length; i++) {
+      rows.push([ names[i], fmt(beta[i][0], 6), fmt(se[i], 6), fmt(tvals[i], 3), fmt(pvals[i], 3) ]);
+    }
+
+    let html = `
+      <div class="row">
+        <span class="pill">サンプル数 n = ${n}</span>
+        <span class="pill">自由度 df = ${df}</span>
+        <span class="pill">説明変数数 p = ${p}</span>
+      </div>
+      <table style="margin-top:10px">
+        <thead>
+          <tr><th>項目</th><th>係数</th><th>標準誤差</th><th>t値</th><th>p値</th></tr>
+        </thead>
+        <tbody>
+          ${rows.map(r => `<tr><td>${r[0]}</td><td>${r[1]}</td><td>${r[2]}</td><td>${r[3]}</td><td>${r[4]}</td></tr>`).join('')}
+        </tbody>
+      </table>
+      <div class="row" style="margin-top:10px">
+        <span class="pill">R² = ${fmt(R2, 4)}</span>
+        <span class="pill">調整R² = ${fmt(adjR2, 4)}</span>
+        <span class="pill">AIC = ${fmt(AIC, 2)}</span>
+      </div>
+      <p class="muted" style="margin-top:8px">Y = <b>${yCol}</b>、X = <b>${xCols.join(', ') || '(なし)'}</b>${addIntercept ? '（切片あり）' : ''}</p>
+    `;
+    byId('summary').innerHTML = html;
+  }
+
+  // ======= 簡易チャート（Canvas API） =======
+  let chartState = null;
+  function renderChart(result, yCol, xCols, kept, addIntercept) {
+    const canvas = byId('chart'); const ctx = canvas.getContext('2d');
+    ctx.clearRect(0,0,canvas.width,canvas.height);
+    if (xCols.length !== 1) return; // 単回帰のみ
+    const Xname = xCols[0];
+    const pts = kept.map(i => ({ x: +data[i][Xname], y: +data[i][yCol] }));
+    if (pts.length === 0) return;
+    const b0 = addIntercept ? result.beta[0][0] : 0;
+    const b1 = addIntercept ? result.beta[1][0] : result.beta[0][0];
+    const xs = pts.map(p => p.x), ys = pts.map(p => p.y);
+    let xmin = Math.min(...xs), xmax = Math.max(...xs);
+    let ymin = Math.min(...ys), ymax = Math.max(...ys);
+    if (xmin===xmax) { xmin -= 1; xmax += 1; }
+    if (ymin===ymax) { ymin -= 1; ymax += 1; }
+    const pad = 30; const W = canvas.width, H = canvas.height;
+    const X = v => pad + (v - xmin) / (xmax - xmin) * (W - 2*pad);
+    const Y = v => H - pad - (v - ymin) / (ymax - ymin) * (H - 2*pad);
+
+    // 軸
+    ctx.strokeStyle = '#888'; ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(pad, pad); ctx.lineTo(pad, H-pad); ctx.lineTo(W-pad, H-pad); ctx.stroke();
+    ctx.fillStyle = '#666'; ctx.font = '12px system-ui';
+    ctx.fillText(Xname, W/2, H-8); ctx.save(); ctx.translate(12, H/2); ctx.rotate(-Math.PI/2); ctx.fillText(yCol, 0, 0); ctx.restore();
+
+    // 散布図
+    ctx.fillStyle = '#2a6df4';
+    for (const p of pts) { ctx.beginPath(); ctx.arc(X(p.x), Y(p.y), 3, 0, Math.PI*2); ctx.fill(); }
+
+    // 回帰直線
+    const line = [ {x:xmin, y:b0 + b1*xmin}, {x:xmax, y:b0 + b1*xmax} ];
+    ctx.strokeStyle = '#111'; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(X(line[0].x), Y(line[0].y)); ctx.lineTo(X(line[1].x), Y(line[1].y)); ctx.stroke();
+    chartState = { xmin, xmax, ymin, ymax };
+  }
+
+  // ======= ダウンロード =======
+  function download(filename, text) {
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([text], {type: 'text/csv'}));
+    a.download = filename; a.click(); setTimeout(()=>URL.revokeObjectURL(a.href), 1000);
+  }
+
+  // ======= 予測UI =======
+  function resetPredictUI() {
+    byId('predictForm').innerHTML = '';
+    byId('predictBtn').disabled = true;
+    byId('predictResult').textContent = '';
+    byId('predictDetail').textContent = '';
+    byId('predictStatus').textContent = '';
+  }
+
+  function buildPredictForm(xCols) {
+    const form = byId('predictForm');
+    form.innerHTML = '';
+    xCols.forEach(col => {
+      const label = document.createElement('label');
+      label.textContent = col;
+      const input = document.createElement('input');
+      input.type = 'number'; input.step = 'any'; input.id = `pred_${col}`; input.placeholder = '数値を入力';
+      const vals = data.map(r => +r[col]).filter(v => isFinite(v));
+      if (vals.length) {
+        const mean = vals.reduce((a,b)=>a+b,0)/vals.length;
+        input.title = `平均の目安: ${fmt(mean,3)}`;
+      }
+      form.appendChild(label); form.appendChild(input);
+    });
+    byId('predictBtn').disabled = false;
+    byId('predictStatus').textContent = '（説明変数を入力して「予測する」を押してください）';
+  }
+
+  function predictY(model) {
+    const { result, xCols, addIntercept } = model;
+    const x = xCols.map(c => Number((byId(`pred_${c}`) || {}).value));
+    if (x.some(v => !isFinite(v))) { alert('すべての説明変数に数値を入力してください。'); return; }
+    const xRow = addIntercept ? [1, ...x] : [...x];
+    const yhat = xRow.reduce((s, xv, i) => s + xv * result.beta[i][0], 0);
+    byId('predictResult').textContent = `予測値 Ŷ = ${fmt(yhat, 3)}`;
+    try {
+      const covB = result.covB; // (p x p)
+      // var = x^T CovB x
+      const mid = [xRow.map((_,j) => xRow.reduce((s, xv, i) => s + xv * covB[i][j], 0))];
+      const varPred = xRow.reduce((s, xv, j) => s + mid[0][j] * xRow[j], 0);
+      const sePred = Math.sqrt(Math.max(varPred, 0));
+      const tcrit = studentTInv(0.975, result.df);
+      const lo = yhat - tcrit*sePred; const hi = yhat + tcrit*sePred;
+      byId('predictDetail').textContent = `95%信頼区間（係数不確かさのみ考慮）: [${fmt(lo,3)}, ${fmt(hi,3)}]`;
+    } catch (e) { byId('predictDetail').textContent = ''; }
+  }
+
+  byId('predictBtn').addEventListener('click', () => {
+    if (!lastModel) { alert('先に回帰を実行してください。'); return; }
+    predictY(lastModel);
+  });
+
+  // ======= メイン：回帰ボタン =======
+  byId('runBtn').addEventListener('click', () => {
+    setError('');
+    const yCol = byId('ySelect').value;
+    const xCols = Array.from(byId('xSelect').selectedOptions).map(o => o.value);
+    const addIntercept = byId('addIntercept').checked;
+    const naPolicy = byId('naPolicy').value;
+
+    if (!yCol || xCols.length === 0) { alert('目的変数（Y）と説明変数（X）を選んでください。'); return; }
+
+    const {Y, X, kept} = buildMatrices(yCol, xCols, addIntercept, naPolicy);
+    if (Y.length === 0) { alert('有効な行がありません。数値列を選んでください。'); return; }
+    if (Y.length <= (X[0]?.length || 0)) { alert('サンプル数が少なすぎます。行を増やすか説明変数を減らしてください。'); return; }
+
+    try {
+      const result = regress(Y, X);
+      renderSummary(result, yCol, xCols, addIntercept);
+      renderChart(result, yCol, xCols, kept, addIntercept);
+
+      byId('downloadCSV').disabled = false;
+      byId('downloadResiduals').disabled = false;
+
+      byId('downloadCSV').onclick = () => {
+        const names = (addIntercept ? ['(Intercept)'] : []).concat(xCols);
+        const rows = [["term","coef","std_err","t","p"]];
+        for (let i=0;i<result.beta.length;i++) rows.push([names[i], result.beta[i][0], result.se[i], result.tvals[i], result.pvals[i]]);
+        download('coefficients.csv', toCSV(rows));
+      };
+
+      byId('downloadResiduals').onclick = () => {
+        const rows = [["index","yhat","resid"]];
+        for (let i=0;i<result.yhat.length;i++) rows.push([i, result.yhat[i][0], result.resid[i][0]]);
+        download('residuals.csv', toCSV(rows));
+      };
+
+      lastModel = { result, yCol, xCols, addIntercept, kept };
+      buildPredictForm(xCols);
+    } catch (e) {
+      console.error(e);
+      setError('計算中にエラーが発生しました: ' + (e?.message || e));
+    }
+  });
+
+  // ======= 自己テスト =======
+  function runSelfTest() {
+    const out = byId('selfTestOut');
+    let html = '';
+    const approx = (a,b,eps=1e-6) => Math.abs(a-b) <= eps;
+
+    // 1) 単回帰: y = 1 + 2x （ノイズなし）
+    const X1 = []; const Y1 = [];
+    for (let x=0; x<=5; x++) { X1.push([1, x]); Y1.push([1 + 2*x]); }
+    const r1 = regress(Y1, X1);
+    const pass1 = (approx(r1.beta[0][0], 1) && approx(r1.beta[1][0], 2));
+    html += `<div>単回帰テスト: β0≈1, β1≈2 → <span class="${pass1?'test-pass':'test-fail'}">${pass1?'PASS':'FAIL'}</span> （推定 β0=${fmt(r1.beta[0][0],4)}, β1=${fmt(r1.beta[1][0],4)}）</div>`;
+
+    // 2) 重回帰: y = 3 - x1 + 0.5 x2
+    const X2 = []; const Y2 = [];
+    for (let i=0;i<6;i++) { const x1=i, x2=2*i; X2.push([1, x1, x2]); Y2.push([3 - x1 + 0.5*x2]); }
+    const r2 = regress(Y2, X2);
+    const pass2 = (approx(r2.beta[0][0], 3) && approx(r2.beta[1][0], -1) && approx(r2.beta[2][0], 0.5));
+    html += `<div>重回帰テスト: β=[3,-1,0.5] → <span class="${pass2?'test-pass':'test-fail'}">${pass2?'PASS':'FAIL'}</span> （推定 β0=${fmt(r2.beta[0][0],4)}, β1=${fmt(r2.beta[1][0],4)}, β2=${fmt(r2.beta[2][0],4)}）</div>`;
+
+    // 3) t分布CDFの簡易チェック（対称性）
+    const df=10; const tcrit = studentTInv(0.975, df); const cdfVal = studentTCDF(tcrit, df);
+    const pass3 = Math.abs(cdfVal - 0.975) < 5e-3; // 0.5% 許容
+    html += `<div>t分布検証: P(T≤t0.975)=0.975 → <span class="${pass3?'test-pass':'test-fail'}">${pass3?'PASS':'FAIL'}</span> （t≈${fmt(tcrit,3)}, CDF=${fmt(cdfVal,4)}）</div>`;
+
+    out.innerHTML = html;
+  }
+  byId('btnSelfTest').addEventListener('click', runSelfTest);
+})();
+</script>
+</body>
+</html>
